@@ -1,3 +1,4 @@
 0001-Honor-CPPFLAGS.patch
 0002-Honor-system-s-LDFLAGS-in-librarian.sh.patch
 03_fix-typo.patch
+cve_2026_4833.patch
