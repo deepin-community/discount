@@ -1,0 +1,118 @@
+Description: Fix stack overflow via uncontrolled recursion in compile()
+ Add MAX_NESTING_DEPTH limit to prevent stack exhaustion when processing
+ deeply nested blockquote structures. This addresses CVE-2026-4833 where
+ malicious markdown input with infinite blockquote nesting could crash
+ the application.
+Author: deepin-ci-robot <packages@deepin.org>
+Origin: other, https://github.com/Orc/discount/issues/305
+Bug: https://security-tracker.debian.org/tracker/CVE-2026-4833
+Bug-Debian: https://bugs.debian.org/1133003
+Forwarded: https://github.com/Orc/discount/issues/305
+Last-Update: 2026-04-15
+---
+This patch header follows DEP-3: http://dep.debian.net/deps/dep3/
+
+Index: github-discount-CVE-2026-4833/markdown.c
+===================================================================
+--- github-discount-CVE-2026-4833.orig/markdown.c
++++ github-discount-CVE-2026-4833/markdown.c
+@@ -23,7 +23,7 @@ typedef int (*stfu)(const void*,const vo
+ typedef ANCHOR(Paragraph) ParagraphRoot;
+ 
+ static Paragraph *Pp(ParagraphRoot *, Line *, int);
+-static Paragraph *compile(Line *, int, MMIOT *);
++static Paragraph *compile(Line *, int, MMIOT *, int);
+ 
+ /* case insensitive string sort for Footnote tags.
+  */
+@@ -956,7 +956,7 @@ definition_block(Paragraph *top, int cli
+ 	p = Pp(&d, text, LISTITEM);
+ 
+ 	text = listitem(p, clip, f->flags, (kind==2) ? is_extra_dd : 0);
+-	p->down = compile(p->text, 0, f);
++	p->down = compile(p->text, 0, f, 0);
+ 	p->text = labels; labels = 0;
+ 
+ 	if ( para && p->down ) p->down->align = PARA;
+@@ -995,7 +995,7 @@ enumerated_block(Paragraph *top, int cli
+ 	p = Pp(&d, text, LISTITEM);
+ 	text = listitem(p, clip, f->flags, 0);
+ 
+-	p->down = compile(p->text, 0, f);
++	p->down = compile(p->text, 0, f, 0);
+ 	p->text = 0;
+ 
+ 	if ( para && p->down ) p->down->align = PARA;
+@@ -1090,7 +1090,7 @@ addfootnote(Line *p, MMIOT* f)
+ 
+ 	np = extrablock(p);
+ 
+-	foot->text = compile(p, 0, f);
++	foot->text = compile(p, 0, f, 0);
+ 
+ 	return np;
+     }
+@@ -1180,7 +1180,7 @@ uncache(Cache *cache, ParagraphRoot *d,
+     if ( T(*cache) ) {
+ 	E(*cache)->next = 0;
+ 	p = Pp(d, 0, SOURCE);
+-	p->down = compile(T(*cache), 1, f);
++	p->down = compile(T(*cache), 1, f, 0);
+ 	T(*cache) = E(*cache) = 0;
+     }
+ }
+@@ -1217,7 +1217,7 @@ compile_document(Line *ptr, MMIOT *f)
+ 	    ptr = htmlblock(p, tag, &unclosed);
+ 	    if ( unclosed ) {
+ 		p->typ = SOURCE;
+-		p->down = compile(p->text, 1, f);
++		p->down = compile(p->text, 1, f, 0);
+ 		p->text = 0;
+ 	    }
+ 	    previous_was_break = 1;
+@@ -1311,10 +1311,11 @@ actually_a_table(MMIOT *f, Line *pp)
+  * be marked up.
+  */
+ static Paragraph *
+-compile(Line *ptr, int toplevel, MMIOT *f)
++compile(Line *ptr, int toplevel, MMIOT *f, int depth)
+ {
+     ParagraphRoot d = { 0, 0 };
+     Paragraph *p = 0;
++    int nesting_depth = depth;
+     Line *r;
+     int para = toplevel;
+     int blocks = 0;
+@@ -1357,7 +1358,14 @@ compile(Line *ptr, int toplevel, MMIOT *
+ 	else if ( isquote(ptr) ) {
+ 	    p = Pp(&d, ptr, QUOTE);
+ 	    ptr = quoteblock(p, f->flags);
+-	    p->down = compile(p->text, 1, f);
++	    /* Check nesting depth limit to prevent stack overflow
++	     * (CVE-2026-4833) */
++	    if (nesting_depth >= MAX_NESTING_DEPTH) {
++		/* Stop processing deeply nested content */
++		p->down = 0;
++	    } else {
++		p->down = compile(p->text, 1, f, nesting_depth + 1);
++	    }
+ 	    p->text = 0;
+ 	}
+ 	else if ( ishdr(ptr, &hdr_type, f->flags) ) {
+Index: github-discount-CVE-2026-4833/markdown.h
+===================================================================
+--- github-discount-CVE-2026-4833.orig/markdown.h
++++ github-discount-CVE-2026-4833/markdown.h
+@@ -1,4 +1,12 @@
+ #ifndef _MARKDOWN_D
++
++/* Maximum nesting depth for block elements to prevent stack overflow
++ * via uncontrolled recursion (CVE-2026-4833)
++ */
++#ifndef MAX_NESTING_DEPTH
++#define MAX_NESTING_DEPTH 128
++#endif
++
+ #define _MARKDOWN_D
+ 
+ #include "config.h"
